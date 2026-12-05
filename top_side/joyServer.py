@@ -6,6 +6,63 @@ import time
 import pygame
 
 
+def _send_controls(client_socket, joystick, stop_event):
+    mode = 0
+    previous_mode = mode
+    ratio = 0.6
+    direction = "a"
+
+    while not stop_event.is_set():
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                stop_event.set()
+                return
+            if event.type == pygame.JOYDEVICEREMOVED:
+                raise RuntimeError("Joystick disconnected")
+
+        if joystick.get_button(1):
+            mode = 0
+        elif joystick.get_button(4):
+            mode = 1
+        elif joystick.get_button(2):
+            mode = 0.5
+
+        # CHECK: Confirm these axis indexes and signs on this joystick.
+        # The Extreme 3D Pro's throttle may not center at zero.
+        hat_x, _ = joystick.get_hat(0)
+        speeds = {
+            "x_speed": joystick.get_axis(0) * mode,
+            "y_speed": joystick.get_axis(1) * mode,
+            "r_speed": joystick.get_axis(2) * mode,
+            "v_speed": joystick.get_axis(3) * mode,
+            # CHECK: The hat is digital; verify the roll sign matches the vehicle.
+            "roll_speed": hat_x * mode,
+        }
+
+        if mode == 0.5:
+            speeds = {key: value * ratio for key, value in speeds.items()}
+
+        if joystick.get_button(3):
+            direction = "a"
+        elif joystick.get_button(5):
+            direction = "b"
+        speeds["direction"] = direction
+
+        if mode != previous_mode:
+            mode_name = {0: "STOP", 0.5: "SLOW", 1: "FAST"}[mode]
+            print(f"{mode_name} MODE")
+            previous_mode = mode
+
+        message = json.dumps(speeds).encode("utf-8") + b"\n"
+        client_socket.sendall(message)
+
+        print(
+            f"Time:{time.time()} | "
+            + " | ".join(f"{key}:{value}" for key, value in speeds.items())
+        )
+        time.sleep(0.01)
+
+
 def main(ip_server, stop_event):
     server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     client_socket = None
@@ -32,67 +89,19 @@ def main(ip_server, stop_event):
         while not stop_event.is_set():
             try:
                 client_socket, client_address = server_socket.accept()
-                break
             except socket.timeout:
                 continue
-        else:
-            return
 
-        client_socket.settimeout(1.0)
-        mode = 0
-        previous_mode = mode
-        ratio = 0.6
-        direction = "a"
-
-        while not stop_event.is_set():
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    stop_event.set()
-                    return
-                if event.type == pygame.JOYDEVICEREMOVED:
-                    raise RuntimeError("Joystick disconnected")
-
-            if joystick.get_button(1):
-                mode = 0
-            elif joystick.get_button(4):
-                mode = 1
-            elif joystick.get_button(2):
-                mode = 0.5
-
-            # CHECK: Confirm these axis indexes and signs on this joystick.
-            # The Extreme 3D Pro's throttle may not center at zero.
-            hat_x, _ = joystick.get_hat(0)
-            speeds = {
-                "x_speed": joystick.get_axis(0) * mode,
-                "y_speed": joystick.get_axis(1) * mode,
-                "r_speed": joystick.get_axis(2) * mode,
-                "v_speed": joystick.get_axis(3) * mode,
-                # CHECK: The hat is digital; verify the roll sign matches the vehicle.
-                "roll_speed": hat_x * mode,
-            }
-
-            if mode == 0.5:
-                speeds = {key: value * ratio for key, value in speeds.items()}
-
-            if joystick.get_button(3):
-                direction = "a"
-            elif joystick.get_button(5):
-                direction = "b"
-            speeds["direction"] = direction
-
-            if mode != previous_mode:
-                mode_name = {0: "STOP", 0.5: "SLOW", 1: "FAST"}[mode]
-                print(f"{mode_name} MODE")
-                previous_mode = mode
-
-            message = json.dumps(speeds).encode("utf-8") + b"\n"
-            client_socket.sendall(message)
-
-            print(
-                f"Time:{time.time()} | "
-                + " | ".join(f"{key}:{value}" for key, value in speeds.items())
-            )
-            time.sleep(0.01)
+            print(f"Bottomside connected from {client_address}")
+            try:
+                client_socket.settimeout(1.0)
+                _send_controls(client_socket, joystick, stop_event)
+            except OSError as exc:
+                if not stop_event.is_set():
+                    print(f"Control connection lost: {exc}; waiting for reconnect")
+            finally:
+                client_socket.close()
+                client_socket = None
     finally:
         if client_socket is not None:
             client_socket.close()

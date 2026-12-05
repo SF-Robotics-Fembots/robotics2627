@@ -26,12 +26,24 @@ def main():
     time.sleep(0.005)
 
     errors = queue.Queue()
+    reconnect_delay_seconds = 1
 
     def run_thrusters():
-        try:
-            thrusters.main(IP_SERVER, shield)
-        except Exception as exc:
-            errors.put(exc)
+        while True:
+            try:
+                thrusters.main(IP_SERVER, shield)
+            except ConnectionError as exc:
+                print(
+                    f"Control connection failed: {exc}; "
+                    f"retrying in {reconnect_delay_seconds}s"
+                )
+                time.sleep(reconnect_delay_seconds)
+            except Exception as exc:
+                errors.put(exc)
+                return
+            else:
+                errors.put(RuntimeError("Thruster controller exited unexpectedly"))
+                return
 
     thruster_thread = threading.Thread(target=run_thrusters, name="thrusters")
     thruster_thread.start()

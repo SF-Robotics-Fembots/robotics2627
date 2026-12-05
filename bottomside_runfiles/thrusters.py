@@ -166,12 +166,13 @@ def main(ip_server, shield):
 
 	clientSocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 	try:
+		clientSocket.settimeout(1.0)
 		clientSocket.connect((ip_server, 9090))
 		clientSocket.setblocking(False)
-	except OSError:
+	except OSError as exc:
 		clientSocket.close()
 		set_neutral(thruster_channels, neutral_pwm)
-		raise
+		raise ConnectionError(f"Could not connect to topside at {ip_server}:9090") from exc
 	telemetry_socket = None
 	try:
 		telemetry_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -199,9 +200,12 @@ def main(ip_server, shield):
 					if time_until_failsafe > 0
 					else CONTROL_TIMEOUT_SECONDS
 				)
-				message, pending_control_data = read_latest_control_line(
-					clientSocket, pending_control_data, read_timeout
-				)
+				try:
+					message, pending_control_data = read_latest_control_line(
+						clientSocket, pending_control_data, read_timeout
+					)
+				except OSError as exc:
+					raise ConnectionError("Control connection lost") from exc
 				if (
 					not failsafe_active
 					and time.monotonic() - last_valid_control_at
@@ -489,8 +493,6 @@ def main(ip_server, shield):
 
 			except Exception as exc:
 				print(f"Thruster input/connection error: {exc}")
-				if isinstance(exc, ConnectionError):
-					break
 				raise
 	finally:
 		with ExitStack() as cleanup_stack:
