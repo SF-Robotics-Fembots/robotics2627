@@ -9,23 +9,23 @@ import thrusters
 IP_SERVER = "192.168.1.67"
 
 
-class SimulatedPWMChannel:
-    def __init__(self):
-        self.duty_cycle = 0
+class SimulatedPWMChannel: #defines a fake PWM channel for simulation purposes, with a duty cycle attribute
+    def __init__(self): #runs when a simulated channel is created
+        self.duty_cycle = 0 #initializes the duty cycle to 0
 
 
-class SimulatedShield:
-    def __init__(self):
-        self.channels = {
-            channel: SimulatedPWMChannel()
-            for channel in range(16)
+class SimulatedShield: #defines a fake shield for simulation purposes, with a dictionary of simulated PWM channels
+    def __init__(self): #runs when a simulated shield is created
+        self.channels = { #initializes the dictionary of simulated PWM channels
+            channel: SimulatedPWMChannel() #creates a new simulated PWM channel for each channel
+            for channel in range(16) #creates 16 simulated PWM channels, numbered 0-15
         }
 
 
-def create_shield(simulate_hardware):
-    if simulate_hardware:
-        print("SIMULATION MODE: PWM writes will not reach physical hardware.")
-        return SimulatedShield()
+def create_shield(simulate_hardware): #creates a shield object, either simulated or real, based on the simulate_hardware flag
+    if simulate_hardware: #if the simulate_hardware flag is True
+        print("SIMULATION MODE: PWM writes will not reach physical hardware.") # prints a message indicating that the program is running in simulation mode
+        return SimulatedShield() #returns a simulated shield object
 
     import adafruit_pca9685
     import board
