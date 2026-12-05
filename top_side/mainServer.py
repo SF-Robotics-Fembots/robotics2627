@@ -4,7 +4,7 @@ import threading
 import pygame
 
 import joyServer
-import laserServer
+# import laserServer
 
 
 IP_SERVER = "192.168.1.67"
@@ -31,11 +31,11 @@ def main():
             args=("joystick", joyServer.main),
             name="joystick-server",
         ),
-        threading.Thread(
-            target=run_server,
-            args=("laser", laserServer.main),
-            name="laser-server",
-        ),
+        # threading.Thread(
+        #     target=run_server,
+        #     args=("laser", laserServer.main),
+        #     name="laser-server",
+        # ),
     ]
 
     try:
