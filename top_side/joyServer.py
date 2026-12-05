@@ -42,6 +42,7 @@ def main(ip_server, stop_event):
         mode = 0
         previous_mode = mode
         ratio = 0.6
+        direction = "a"
 
         while not stop_event.is_set():
             for event in pygame.event.get():
@@ -77,8 +78,6 @@ def main(ip_server, stop_event):
                 direction = "a"
             elif joystick.get_button(5):
                 direction = "b"
-            else:
-                direction = "c"
             speeds["direction"] = direction
 
             if mode != previous_mode:

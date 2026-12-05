@@ -1,11 +1,40 @@
 import json #decodes joystick messages
 import math #has math functions so you can do more complex calculations
+import select
 import socket #connects topside and bottomside/ client and server
 import time #delays code for a certain amount of time
 from contextlib import ExitStack # allows for the management of multiple context managers in a single block, ensuring that resources are properly cleaned up even if an error occurs. This is useful for managing network connections and file streams in this code.
 
-#for the gui so cynthia can get bottomside pwm values
 TELEMETRY_PORT = 7071
+CONTROL_TIMEOUT_SECONDS = 0.4
+MAX_CONTROL_LINE_BYTES = 4096
+
+
+def read_latest_control_line(control_socket, pending_data, timeout):
+	if b"\n" not in pending_data:
+		readable, _, _ = select.select([control_socket], [], [], timeout)
+		if not readable:
+			return None, pending_data
+
+	while True:
+		try:
+			chunk = control_socket.recv(4096)
+		except BlockingIOError:
+			break
+		if not chunk:
+			raise ConnectionError("Joystick client disconnected")
+		pending_data.extend(chunk)
+		if select.select([control_socket], [], [], 0)[0] == []:
+			break
+
+	lines = pending_data.split(b"\n")
+	if any(len(line) > MAX_CONTROL_LINE_BYTES for line in lines):
+		raise ValueError("Joystick control message exceeds maximum line length")
+	if len(lines) == 1:
+		return None, pending_data
+
+	pending_data[:] = lines[-1]
+	return lines[-2].rstrip(b"\r"), pending_data
 
 #set_neutral overall sets every thruster channel to the same neutral PWM signal
 def set_neutral(thruster_channels, neutral_pwm): # defines the function; thruster_channels is a collection of PWN channels
@@ -136,22 +165,21 @@ def main(ip_server, shield):
 	print("about to connect")
 
 	clientSocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-	
 	try:
 		clientSocket.connect((ip_server, 9090))
-		clientSocket.settimeout(2.0)
+		clientSocket.setblocking(False)
 	except OSError:
 		clientSocket.close()
 		set_neutral(thruster_channels, neutral_pwm)
 		raise
-# sends a message to the topside GUI to indicate that the bottomside creates read streams for joystick inputs.
-	joystick_stream = None
 	telemetry_socket = None
 	try:
-		joystick_stream = clientSocket.makefile("rb")
 		telemetry_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 		telemetry_address = (ip_server, TELEMETRY_PORT)
 		print("connected")
+		pending_control_data = bytearray()
+		last_valid_control_at = time.monotonic()
+		failsafe_active = True
 		prevX = 0
 		prevY = 0
 		prevV = 0
@@ -163,35 +191,59 @@ def main(ip_server, shield):
 		# main loop
 		while True:
 			try:
-				message = joystick_stream.readline()
-				if not message:
-					raise ConnectionError("Joystick client disconnected")
-				dataFraud = message.decode("utf-8").strip()
-				thrusterMovements = json.loads(dataFraud)
-				if not isinstance(thrusterMovements, dict):
-					raise ValueError("Joystick message must be a JSON object")
-				direction_command = thrusterMovements.get("direction")
-				if direction_command not in ("a", "b", "c"):
-					raise ValueError(
-						f"Direction must be 'a', 'b', or 'c'; got {direction_command!r}"
-					)
-
-				speed_keys = (
-					"x_speed",
-					"y_speed",
-					"r_speed",
-					"v_speed",
-					"roll_speed",
+				time_until_failsafe = CONTROL_TIMEOUT_SECONDS - (
+					time.monotonic() - last_valid_control_at
 				)
-				speeds = [thrusterMovements.get(key) for key in speed_keys]
-				if any(
-					isinstance(value, bool)
-					or not isinstance(value, (int, float))
-					or not math.isfinite(value)
-					or not -1 <= value <= 1
-					for value in speeds
+				read_timeout = (
+					max(0, time_until_failsafe)
+					if time_until_failsafe > 0
+					else CONTROL_TIMEOUT_SECONDS
+				)
+				message, pending_control_data = read_latest_control_line(
+					clientSocket, pending_control_data, read_timeout
+				)
+				if (
+					not failsafe_active
+					and time.monotonic() - last_valid_control_at
+					>= CONTROL_TIMEOUT_SECONDS
 				):
-					raise ValueError("Joystick speeds must be finite numbers in [-1, 1]")
+					set_neutral(thruster_channels, neutral_pwm)
+					failsafe_active = True
+					print("Control input stale; thrusters set to neutral")
+				if message is None:
+					continue
+				try:
+					dataFraud = message.decode("utf-8").strip()
+					thrusterMovements = json.loads(dataFraud)
+					if not isinstance(thrusterMovements, dict):
+						raise ValueError("Joystick message must be a JSON object")
+					direction_command = thrusterMovements.get("direction")
+					if direction_command not in ("a", "b", "c"):
+						raise ValueError(
+							f"Direction must be 'a', 'b', or 'c'; got {direction_command!r}"
+						)
+
+					speed_keys = (
+						"x_speed",
+						"y_speed",
+						"r_speed",
+						"v_speed",
+						"roll_speed",
+					)
+					speeds = [thrusterMovements.get(key) for key in speed_keys]
+					if any(
+						isinstance(value, bool)
+						or not isinstance(value, (int, float))
+						or not math.isfinite(value)
+						or not -1 <= value <= 1
+						for value in speeds
+					):
+						raise ValueError("Joystick speeds must be finite numbers in [-1, 1]")
+				except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+					print(f"Ignoring invalid joystick message: {exc}")
+					continue
+
+				control_received_at = time.monotonic()
 
 				thrusterMovements = dict(zip(speed_keys, map(float, speeds)))
 				#print(thrusterMovements)
@@ -405,6 +457,8 @@ def main(ip_server, shield):
 				# Apply compensated PWM to each thruster and print values in a single row
 				for thruster, val in zip(thruster_channels, compensatedPowerVals):
 					set_throttle(thruster, val)
+				last_valid_control_at = control_received_at
+				failsafe_active = False
 
 				# Send the commanded PWM pulse widths to the topside GUI. Keep this
 				# list-based format so adding thrusters only requires extending labels
@@ -443,7 +497,6 @@ def main(ip_server, shield):
 			for resource in (
 				clientSocket,
 				telemetry_socket,
-				joystick_stream,
 			):
 				if resource is not None:
 					cleanup_stack.callback(resource.close)
