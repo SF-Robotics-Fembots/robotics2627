@@ -43,7 +43,7 @@ def create_shield(simulate_hardware): #creates a shield object, either simulated
     return shield
 
 
-def main(simulate_hardware=False):
+def main(simulate_hardware=False): # main function that runs the thruster controller, with an option to simulate hardware
     shield = create_shield(simulate_hardware)
 
     errors = queue.Queue()
