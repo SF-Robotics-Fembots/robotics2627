@@ -5,7 +5,6 @@ import pygame
 
 import joyServer
 import laserServer
-import piServer
 
 
 IP_SERVER = "192.168.1.67"
@@ -31,11 +30,6 @@ def main():
             target=run_server,
             args=("joystick", joyServer.main),
             name="joystick-server",
-        ),
-        threading.Thread(
-            target=run_server,
-            args=("direction", piServer.main),
-            name="direction-server",
         ),
         threading.Thread(
             target=run_server,

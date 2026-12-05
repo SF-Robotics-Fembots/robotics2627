@@ -137,24 +137,18 @@ def main(ip_server, shield):
 
 	clientSocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 	
-	clientSocket1 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 	try:
 		clientSocket.connect((ip_server, 9090))
-		clientSocket1.connect((ip_server, 7070))
 		clientSocket.settimeout(2.0)
-		clientSocket1.settimeout(2.0)
 	except OSError:
 		clientSocket.close()
-		clientSocket1.close()
 		set_neutral(thruster_channels, neutral_pwm)
 		raise
 # sends a message to the topside GUI to indicate that the bottomside creates read streams for joystick inputs.
 	joystick_stream = None
-	direction_stream = None
 	telemetry_socket = None
 	try:
 		joystick_stream = clientSocket.makefile("rb")
-		direction_stream = clientSocket1.makefile("rb")
 		telemetry_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 		telemetry_address = (ip_server, TELEMETRY_PORT)
 		print("connected")
@@ -164,7 +158,6 @@ def main(ip_server, shield):
 		prevR = 0
 		#everytime data is sent, previous values are set to 0 (updates & loops values)
 
-		directionRecieved = "a" #not in pilot inversion
 		direction = 1
 
 		# main loop
@@ -177,6 +170,11 @@ def main(ip_server, shield):
 				thrusterMovements = json.loads(dataFraud)
 				if not isinstance(thrusterMovements, dict):
 					raise ValueError("Joystick message must be a JSON object")
+				direction_command = thrusterMovements.get("direction")
+				if direction_command not in ("a", "b", "c"):
+					raise ValueError(
+						f"Direction must be 'a', 'b', or 'c'; got {direction_command!r}"
+					)
 
 				speed_keys = (
 					"x_speed",
@@ -272,22 +270,12 @@ def main(ip_server, shield):
 				r_speed = int(r_speed + rot_comp * y_speed)
 				r_speed = int(r_speed + slide_comp * x_speed)
 
-			#reads the pilot inversion message from topside and sets the direction variable accordingly.
-			#This allows the thruster control logic to adjust for pilot inversion, ensuring that the thrusters respond correctly to joystick inputs regardless of the pilot's orientation or preferences.
-				direction_message = direction_stream.readline() # reads a line from the direction_stream, which is expected to contain a message indicating the desired direction for pilot inversion.
-				#This message is used to determine how the thruster control logic should interpret joystick inputs.
-				if not direction_message: #checks if the direction_message is empty or None, which would indicate that the connection to the direction client has been lost or closed.
-					raise ConnectionError("Direction client disconnected")
-				directionRecieved = direction_message.decode("ascii").strip() # decodes the received byte message into a string using ASCII encoding and removes any leading or trailing whitespace. This prepares the message for further processing to determine the direction setting.
-				if (directionRecieved == "a"): #if the received message is "a", it sets the direction variable to 1, indicating normal operation without inversion.
+			# Apply direction from the same joystick snapshot as the speed values.
+				if direction_command == "a":
 					direction = 1
-				elif (directionRecieved == "b"): #if the received message is "b", it sets the direction variable to -1, indicating that pilot inversion is active and the thruster control logic should invert the joystick inputs accordingly.
+				elif direction_command == "b":
 					direction = -1
-				elif directionRecieved == "c": #if the received message is "c", no change it keeps the last direction value, allowing the system to maintain its current state without altering the thruster control logic.
-					direction = direction
-				else: #if the received message does not match any of the expected values ("a", "b", or "c"), it raises a ValueError with a message indicating that the direction message is invalid. This helps catch unexpected input and ensures that the system only operates with known direction settings.
-					raise ValueError(f"Invalid direction message: {directionRecieved!r}")
-				if debug_l2: print(directionRecieved)
+				if debug_l2: print(direction_command)
 				if debug_l2: print(direction)
 
 
@@ -454,9 +442,7 @@ def main(ip_server, shield):
 		with ExitStack() as cleanup_stack:
 			for resource in (
 				clientSocket,
-				clientSocket1,
 				telemetry_socket,
-				direction_stream,
 				joystick_stream,
 			):
 				if resource is not None:

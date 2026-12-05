@@ -20,6 +20,8 @@ def main(ip_server, stop_event):
         joystick.init()
         if joystick.get_numaxes() < 4:
             raise RuntimeError("Joystick must provide at least four axes")
+        if joystick.get_numbuttons() <= 5:
+            raise RuntimeError("Joystick must provide at least 6 buttons")
         if joystick.get_numhats() < 1:
             raise RuntimeError("Joystick must provide a hat for roll")
 
@@ -70,6 +72,14 @@ def main(ip_server, stop_event):
 
             if mode == 0.5:
                 speeds = {key: value * ratio for key, value in speeds.items()}
+
+            if joystick.get_button(3):
+                direction = "a"
+            elif joystick.get_button(5):
+                direction = "b"
+            else:
+                direction = "c"
+            speeds["direction"] = direction
 
             if mode != previous_mode:
                 mode_name = {0: "STOP", 0.5: "SLOW", 1: "FAST"}[mode]
