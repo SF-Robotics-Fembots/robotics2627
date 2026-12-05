@@ -1,0 +1,16 @@
+[Unit]
+Description=Robotics 2627 bottomside controller
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/home/geneseas/robotics2627/bottomside_runfiles
+ExecStart=/bin/bash /home/geneseas/robotics2627/bottomside_runfiles/startup.sh
+Restart=on-failure
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
